@@ -93,6 +93,7 @@ docker compose logs -f bot
 | `/set_channel [channel]` | Set the alert channel (requires **Manage Channels**) |
 | `/check_now` | Run one HoYoLAB scan immediately |
 | `/sample` | Fetch a random recent official post and send it as a preview embed |
+| `/reminders [enabled]` | Enable/disable result reminders globally (requires **Manage Server**; persists across restarts) |
 | `/status` | Uptime, tracked post count, interval, last result, alert channel |
 
 ## How matching works
@@ -132,6 +133,20 @@ utils/filters.py          # keyword + expiration matching
 
 ## Raffle result reminders
 
+Use `/reminders enabled:false` in Discord to disable result reminders, Gemini date
+extraction, new reminder creation, and historical backfill. Use
+`/reminders enabled:true` to enable them again without restarting. The command requires
+**Manage Server**, applies to the whole bot, and saves the setting in SQLite across
+restarts. Normal raffle alerts continue. An operation already in progress may finish;
+enabling resumes workers on their next poll (normally within 60 seconds).
+
+`REMINDERS_ENABLED` in `.env` is the default (`true`) until a Discord override is saved.
+The saved Discord setting takes precedence over the environment. Environment changes
+require a restart; with Docker, use `docker compose up -d --force-recreate bot`.
+Existing reminders are retained and resume when enabled again, including overdue ones.
+Raffles alerted while disabled can be recovered using the manual backfill after
+re-enabling reminders. `/status` shows the effective setting.
+
 Keyword matching remains the first layer. A matched raffle that was successfully
 announced is saved with its full content, then Gemini extracts dates in a separate
 background worker. Gemini does not decide whether to send the original raffle alert.
@@ -148,6 +163,7 @@ request quotas or input/thinking tokens.
 
 | Variable | Default | Behavior |
 | --- | --- | --- |
+| `REMINDERS_ENABLED` | `true` | Default reminder setting until overridden with `/reminders` |
 | `GEMINI_API_KEY` | Empty | Missing key defers extraction; original alerts still work |
 | `GEMINI_API_KEY_2` … `_20` | Empty | Ordered backup keys for quota/auth failures |
 | `GEMINI_FALLBACK_MODEL`, `_2` … `_20` | Empty | Ordered model fallbacks for 404/repeated 5xx |
@@ -206,9 +222,18 @@ posts over 60,000 body characters are rejected rather than silently truncated.
 Independent workers ensure HoYoLAB outages and AI quota failures do not prevent due
 reminders from being sent. Overdue scheduled reminders are sent after restart, even if
 an ordinary scheduled reminder is now older than the historical catch-up window.
-Reminders go to the configured channel, or to the webhook if no channel is configured.
-Unlike original alerts, a reminder uses **one** destination. Channel destinations are
-pinned before first delivery; webhook credentials stay in configuration, not SQLite.
+Reminders go to **both** the configured channel and `DISCORD_WEBHOOK_URL` when both
+are configured, just like raffle alerts. Each destination has a persistent delivery
+record: a failed webhook retries without reposting a successful channel message, and
+vice versa. The reminder is complete only after every destination succeeds. Webhook
+sends request Discord's confirmation (`wait=true`). Publishing is not needed for webhooks.
+
+SQLite automatically adds `raffle_reminder_deliveries` on startup. Destinations are
+pinned on the first delivery attempt. Webhook credentials remain in configuration;
+SQLite stores only a hash identifying the webhook. Changing/removing a webhook during
+a pending delivery leaves that delivery pending rather than redirecting it. Set the
+channel and webhook to different channels to avoid intentionally posting twice to one
+channel. Previously completed reminders are not replayed automatically by this update.
 
 ### One-time historical backfill
 

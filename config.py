@@ -14,6 +14,17 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 BASE_DIR = Path(__file__).resolve().parent
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"true", "1", "yes", "on"}:
+        return True
+    if raw in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be true or false")
+
+
 def _int_env(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -97,6 +108,7 @@ USER_AGENT = (
 )
 
 # Raffle result reminders: date-only facts use this local evening time.
+REMINDERS_ENABLED = _bool_env("REMINDERS_ENABLED", True)
 REMINDER_TIMEZONE = os.getenv("REMINDER_TIMEZONE", "Asia/Singapore")
 ZoneInfo(REMINDER_TIMEZONE)  # Fail early for an invalid IANA timezone.
 REMINDER_DEFAULT_HOUR = _int_env("REMINDER_DEFAULT_HOUR", 18)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import random
 from dataclasses import dataclass, replace
@@ -127,10 +128,13 @@ class HoyolabWatcher(commands.Cog):
     async def cog_load(self) -> None:
         await self.db.init()
         self._task = asyncio.create_task(self._watch_loop(), name="hoyolab-watch")
+        # Keep workers alive while disabled so Discord can resume them without restart.
         self._reminder_tasks = [
             asyncio.create_task(self._reminder_loop(phase), name=f"raffle-{phase}")
             for phase in ("analysis", "delivery")
         ]
+        if not await self.db.reminders_enabled(config.REMINDERS_ENABLED):
+            log.info("Raffle result reminders disabled; raffle alerts remain enabled")
 
     async def cog_unload(self) -> None:
         for task in self._reminder_tasks:
@@ -298,7 +302,8 @@ class HoyolabWatcher(commands.Cog):
                         continue
                     sent = await self._notify(detailed)
                     if sent:
-                        await self.db.enqueue_raffle(original)
+                        if await self.db.reminders_enabled(config.REMINDERS_ENABLED):
+                            await self.db.enqueue_raffle(original)
                         await self.db.mark_seen(detailed, notified=True)
                         result.notified += 1
                     else:
@@ -339,21 +344,49 @@ class HoyolabWatcher(commands.Cog):
                 await asyncio.sleep(config.REMINDER_POLL_SECONDS)
 
     async def _send_reminder(self, row):
-        # Pin one destination before the send. A failed channel must not spill into
-        # a webhook and then be resent to the channel on retry.
-        destination = row["destination"]
-        if not destination:
-            channel_id = await self.get_alert_channel_id()
-            destination = f"channel:{channel_id}" if channel_id else ("webhook" if config.DISCORD_WEBHOOK_URL else None)
-            if not destination:
-                return False
-            await self.db.reminder_query(
-                "UPDATE raffle_reminders SET destination=? WHERE post_id=? AND claim_token=?",
-                (destination, row["post_id"], row["claim_token"]))
+        # Channel and webhook are independent deliveries. Keep successful targets
+        # complete even if a later target fails or the process restarts.
+        legacy_destination = row["destination"]
+        channel_id = (
+            int(legacy_destination.split(":")[1])
+            if legacy_destination and legacy_destination.startswith("channel:")
+            else await self.get_alert_channel_id()
+        )
+        webhook_target = (
+            "webhook:" + hashlib.sha256(config.DISCORD_WEBHOOK_URL.encode()).hexdigest()
+            if config.DISCORD_WEBHOOK_URL else None
+        )
+        targets = ([f"channel:{channel_id}"] if channel_id else [])
+        if webhook_target:
+            targets.append(webhook_target)
+        deliveries = await self.db.reminder_deliveries(row["post_id"], row["claim_token"], targets)
+        if not deliveries:
+            log.warning("No reminder destination configured: %s", row["post_id"])
+            return False
         embed = build_reminder_embed(row)
-        if destination == "webhook":
-            return await self._send_webhook(embed)
-        return await self._send_channel(embed, channel_id=int(destination.split(":")[1]))
+        complete = True
+        for delivery in deliveries:
+            if delivery["sent_at"] is not None:
+                continue
+            destination = delivery["destination"]
+            try:
+                if destination.startswith("channel:"):
+                    sent = await asyncio.wait_for(
+                        self._send_channel(embed, channel_id=int(destination.split(":")[1])), timeout=25)
+                elif destination == webhook_target:
+                    sent = await asyncio.wait_for(self._send_webhook(embed), timeout=25)
+                else:
+                    # Do not redirect retries to a newly configured webhook.
+                    log.warning("Reminder webhook changed or removed; delivery remains pending: %s", row["post_id"])
+                    sent = False
+            except Exception as exc:
+                log.warning("Reminder destination failed: %s (%s)", row["post_id"], type(exc).__name__)
+                sent = False
+            if sent:
+                await self.db.mark_reminder_delivered(row["post_id"], row["claim_token"], destination)
+            else:
+                complete = False
+        return complete
 
     async def _notify(self, post: HoyolabPost, *, sample: bool = False) -> bool:
         embed = build_embed(post, sample=sample)
@@ -395,17 +428,51 @@ class HoyolabWatcher(commands.Cog):
         }
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                response = await client.post(config.DISCORD_WEBHOOK_URL, json=payload)
+                url = httpx.URL(config.DISCORD_WEBHOOK_URL).copy_merge_params({"wait": "true"})
+                response = await client.post(url, json=payload)
                 if response.status_code >= 400:
                     log.error(
                         "Webhook returned %s",
                         response.status_code,
                     )
                     return False
+                message = response.json()
+                if not isinstance(message, dict) or not message.get("id"):
+                    log.error("Webhook did not confirm a created message")
+                    return False
             return True
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             log.error("Webhook send failed (%s)", type(exc).__name__)
             return False
+
+    @app_commands.command(name="reminders", description="Enable or disable raffle result reminders for this bot")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(enabled="Turn result reminders on or off (applies to the whole bot)")
+    async def toggle_reminders(self, interaction: discord.Interaction, enabled: bool) -> None:
+        await interaction.response.defer(ephemeral=True)
+        await self.db.set_setting("reminders_enabled", "true" if enabled else "false")
+        log.info("Raffle result reminders %s via Discord", "enabled" if enabled else "disabled")
+        message = (
+            "Result reminders enabled for this bot. Saved reminders resume on the next poll, including overdue ones."
+            if enabled else
+            "Result reminders disabled for this bot. Raffle alerts continue and saved reminders are retained. "
+            "An operation already in progress may finish."
+        )
+        await interaction.followup.send(message, ephemeral=True)
+
+    @toggle_reminders.error
+    async def toggle_reminders_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+        if isinstance(error, app_commands.MissingPermissions):
+            message = "You need the **Manage Server** permission to toggle reminders."
+        else:
+            log.error("Reminder toggle failed (%s)", type(error).__name__)
+            message = "Could not update the reminder setting. Check /status before trying again."
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
 
     @app_commands.command(
         name="set_channel",
@@ -572,6 +639,11 @@ class HoyolabWatcher(commands.Cog):
         embed.add_field(name="Last check", value=last_check, inline=True)
         webhook = "Enabled" if config.DISCORD_WEBHOOK_URL else "Disabled"
         embed.add_field(name="Webhook", value=webhook, inline=True)
+        embed.add_field(
+            name="Result reminders",
+            value="Enabled" if await self.db.reminders_enabled(config.REMINDERS_ENABLED) else "Disabled",
+            inline=True,
+        )
         games = ", ".join(game.name for game in config.GAMES.values())
         embed.add_field(name="Games", value=games, inline=False)
         embed.add_field(name="Last result", value=last_result[:1024], inline=False)

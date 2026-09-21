@@ -44,6 +44,8 @@ class ReminderWorker:
         self.db, self.analyzer, self.sender = db, analyzer, sender
 
     async def analyze_one(self, now=None):
+        if not await self.db.reminders_enabled(config.REMINDERS_ENABLED):
+            return None
         now = now or datetime.now(timezone.utc)
         token = uuid4().hex
         row = await self.db.claim_reminder('analysis', now.timestamp(), token)
@@ -74,6 +76,8 @@ class ReminderWorker:
             return 'invalid'
 
     async def send_one(self, now=None):
+        if not await self.db.reminders_enabled(config.REMINDERS_ENABLED):
+            return None
         now = now or datetime.now(timezone.utc)
         token = uuid4().hex
         row = await self.db.claim_reminder('delivery', now.timestamp(), token)

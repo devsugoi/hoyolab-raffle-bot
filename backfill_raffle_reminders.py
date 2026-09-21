@@ -15,6 +15,9 @@ log = logging.getLogger(__name__)
 
 async def backfill(db, client, worker, *, limit=None):
     counts = Counter()
+    if not await db.reminders_enabled(config.REMINDERS_ENABLED):
+        log.info('Raffle reminders disabled; backfill skipped (enable with /reminders or the environment default)')
+        return counts
     log.info('Starting raffle reminder backfill')
     # Keyset pagination bounds memory and avoids rescanning on application startup.
     after = ''

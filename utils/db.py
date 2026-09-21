@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS raffle_reminders (
 CREATE INDEX IF NOT EXISTS raffle_reminders_due ON raffle_reminders(status, reminder_at);
 CREATE INDEX IF NOT EXISTS raffle_reminders_analysis ON raffle_reminders(status, next_attempt_at);
 
+CREATE TABLE IF NOT EXISTS raffle_reminder_deliveries (
+    post_id TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    sent_at REAL,
+    PRIMARY KEY (post_id, destination)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -169,6 +176,11 @@ class Database:
 
         return await asyncio.to_thread(_query)
 
+    async def reminders_enabled(self, default: bool) -> bool:
+        """Discord's persisted override takes precedence over the environment default."""
+        stored = await self.get_setting("reminders_enabled")
+        return default if stored is None else stored == "true"
+
     async def get_setting(self, key: str) -> str | None:
         def _query() -> str | None:
             with self._connect() as conn:
@@ -237,3 +249,36 @@ class Database:
         await self.reminder_query(
             f'''UPDATE raffle_reminders SET {assignments}, claim_token=NULL, lease_until=0
                 WHERE post_id=? AND claim_token=?''', (*values.values(), post_id, token))
+
+    async def reminder_deliveries(self, post_id, token, destinations):
+        """Freeze destinations under the existing parent claim, without storing URLs."""
+        def run():
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                owned = conn.execute(
+                    "SELECT 1 FROM raffle_reminders WHERE post_id=? AND claim_token=? AND status='pending'",
+                    (post_id, token)).fetchone()
+                if not owned:
+                    raise RuntimeError("Reminder claim no longer owned")
+                rows = conn.execute(
+                    "SELECT * FROM raffle_reminder_deliveries WHERE post_id=? ORDER BY destination",
+                    (post_id,)).fetchall()
+                if not rows:
+                    conn.executemany(
+                        "INSERT INTO raffle_reminder_deliveries (post_id, destination) VALUES (?, ?)",
+                        [(post_id, target) for target in dict.fromkeys(destinations)])
+                    rows = conn.execute(
+                        "SELECT * FROM raffle_reminder_deliveries WHERE post_id=? ORDER BY destination",
+                        (post_id,)).fetchall()
+                return [dict(row) for row in rows]
+        return await asyncio.to_thread(run)
+
+    async def mark_reminder_delivered(self, post_id, token, destination):
+        rows = await self.reminder_query(
+            """UPDATE raffle_reminder_deliveries SET sent_at=?
+               WHERE post_id=? AND destination=? AND sent_at IS NULL
+               AND EXISTS (SELECT 1 FROM raffle_reminders WHERE post_id=? AND claim_token=?)
+               RETURNING destination""",
+            (datetime.now(timezone.utc).timestamp(), post_id, destination, post_id, token))
+        if not rows:
+            raise RuntimeError("Reminder delivery could not be recorded")
