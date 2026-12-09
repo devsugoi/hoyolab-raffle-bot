@@ -1,6 +1,6 @@
 # HoYoLAB Raffle Discord Bot
 
-Python bot that polls official HoYoLAB news feeds for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, and Honkai: Nexus Anima, then posts raffle/giveaway alerts to Discord.
+Python bot that polls official HoYoLAB news feeds for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, Petit Planet, and Honkai: Nexus Anima, then posts raffle/giveaway alerts to Discord.
 
 It uses **discord.py** for the Discord gateway and slash commands, and **httpx** to poll HoYoLAB’s public news API every 5–10 minutes (with jitter).
 

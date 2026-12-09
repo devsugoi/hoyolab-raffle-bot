@@ -53,31 +53,37 @@ GAMES: dict[int, GameInfo] = {
         gids=1,
         name="Honkai Impact 3rd",
         color=0xFF6B9D,
-        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2023/11/07/bbb4fb1d8f34a9a0ed3f9f40988b56aa_7317933270117164295.png",
+        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2025/04/24/a27d6bb13beafb7fbb42709512e83cf8_4035830369456005808.png",
     ),
     2: GameInfo(
         gids=2,
         name="Genshin Impact",
         color=0x59A6D4,
-        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2023/11/08/9ebfb23326e9c4ca998f97b1f8f67773_3931639537141793944.png",
+        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2023/11/08/9db76fb146f82c045bc276956f86e047_6878380451593228482.png",
     ),
     6: GameInfo(
         gids=6,
         name="Honkai: Star Rail",
         color=0xC9A227,
-        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2023/11/08/bb3a1c8bf65b3db60d4a5482aa43c20f_6780736678187736972.png",
+        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2025/09/24/de09aa694c26b87448cf03af683e3109_6737621355140099473.jpg",
     ),
     8: GameInfo(
         gids=8,
         name="Zenless Zone Zero",
         color=0xFF6A00,
-        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2024/07/08/1d5a1089297c61647d237a1e29e37e58_2500095810673716054.png",
+        thumbnail="https://hyl-static-res-prod.hoyolab.com/communityweb/business/nap.png",
     ),
     9: GameInfo(
         gids=9,
         name="Honkai: Nexus Anima",
         color=0x5EC8C0,
         thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2026/06/22/5095f59b1457997c7166a22a89a60a7d_4719883413651054051.png",
+    ),
+    10: GameInfo(
+        gids=10,
+        name="Petit Planet",
+        color=0x7FD19E,
+        thumbnail="https://fastcdn.hoyoverse.com/static-resource-v2/2025/09/24/aada3336beaad91e73997f6648a80e54_8862525620124846948.png",
     ),
 }
 
